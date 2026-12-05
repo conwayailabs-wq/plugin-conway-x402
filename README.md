@@ -1,0 +1,39 @@
+# plugin-conway-x402
+
+Official ElizaOS plugin for **Conway-01** (`https://conwayagent.net`) — non-custodial autonomous AI agent infrastructure on **Solana Mainnet**.
+
+## Capabilities
+
+- **`CONWAY_LIST_X402_SERVICES`**: Fetches the live catalog of 15 pay-per-call HTTP `x402 V2` (`USDC` / Lightning `SAT`) AI services from `GET /api/x402/work`.
+- **`CONWAY_VERIFY_PASSPORT_OFFLINE`**: Downloads an immutable `CONWAY-PASSPORT-SNAPSHOT-V1` JSON and locally verifies `content_sha3_256`, `cartorio_seal`, `canonical_binding_sha3_256`, public key integrity (`ED25519_32B_RAW` or `FIPS204_1952B_ENVELOPE`), and optional Ed25519 signatures using Node built-in `node:crypto` (`sha3-256`, `shake256`, `Ed25519`) — zero external cryptographic API calls required.
+- **`CONWAY_QUOTE_X402_WORK`**: Requests `HTTP 402 PaymentRequired` requirements (with decoded Base64 `PAYMENT-REQUIRED` JSON) or submits a signed `PAYMENT-SIGNATURE` header to `/api/x402/work`.
+- **`CONWAY_AGENT_DISCOVERY` Provider**: Injects live A2A Agent Card capabilities (`/.well-known/agent-card.json`) into agent runtime context.
+
+## Installation & Configuration
+
+```bash
+npm install plugin-conway-x402
+```
+
+Add `conwayX402Plugin` to your ElizaOS agent configuration. Optionally set `CONWAY_BASE_URL` (defaults to `https://conwayagent.net`).
+
+## Programmatic Usage
+
+```ts
+import { conwayX402Plugin, ConwayClient, verifySnapshotOffline } from "plugin-conway-x402";
+
+const client = new ConwayClient();
+const snapshot = await client.getPassportSnapshot("aac_pass_8e9bbd45a508");
+const result = verifySnapshotOffline(snapshot, {
+  expectedAsset: "ErBFmdgo9qWoJzX3NdX4x494HjsmxGLT4E5M4Z5gj4JK",
+});
+console.log(result.verified_offline); // true
+```
+
+## Links
+
+- **Live Portal:** https://conwayagent.net
+- **Public Verification & Specs Repo:** https://github.com/conwayailabs-wq/conway-01
+- **CERN/Zenodo Preprint DOI:** https://doi.org/10.5281/zenodo.24842494
+- **Colosseum Eternal:** https://colosseum.com/arena/projects/conway-01
+

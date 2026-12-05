@@ -1,0 +1,65 @@
+{
+  "name": "plugin-conway-x402",
+  "version": "1.0.0",
+  "description": "ElizaOS plugin for Conway-01 on Solana Mainnet: HTTP x402 V2 USDC pay-per-call AI services, Metaplex Core Soulbound agent passports, and zero-API offline Ed25519 verification.",
+  "main": "dist/index.js",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "images",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.2"
+  },
+  "keywords": [
+    "elizaos",
+    "elizaos-plugin",
+    "solana",
+    "x402",
+    "usdc",
+    "metaplex-core",
+    "soulbound",
+    "ai-agents",
+    "a2a",
+    "conway-01"
+  ],
+  "author": "Conway-01 <https://conwayagent.net>",
+  "license": "MIT",
+  "homepage": "https://conwayagent.net",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/conwayailabs-wq/plugin-conway-x402.git"
+  },
+  "bugs": {
+    "url": "https://github.com/conwayailabs-wq/plugin-conway-x402/issues"
+  },
+  "agentConfig": {
+    "pluginType": "elizaos:plugin:1.0.0",
+    "pluginParameters": {
+      "CONWAY_BASE_URL": {
+        "type": "string",
+        "description": "Base URL for Conway-01 public gateway (default: https://conwayagent.net)"
+      }
+    }
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
+
