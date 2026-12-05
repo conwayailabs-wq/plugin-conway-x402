@@ -97,8 +97,8 @@ export class ConwayClient {
         method: "POST",
         headers,
         body: JSON.stringify({
-          service_id: params.serviceId,
-          prompt: params.prompt,
+          kind: params.serviceId,
+          request: params.prompt,
         }),
       }
     );

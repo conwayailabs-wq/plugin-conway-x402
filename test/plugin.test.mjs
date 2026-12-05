@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import {
   conwayX402Plugin,
+  ConwayClient,
   verifySnapshotOffline,
   computeCartorioSeal,
   computeCanonicalBinding,
@@ -97,5 +98,36 @@ test("verifies fresh Ed25519 signature and FIPS-204 envelope locally", () => {
   assert.equal(res.verified_offline, true);
   assert.equal(res.checks.public_key_format, "FIPS204_1952B_ENVELOPE");
   assert.equal(res.checks.signature_verified, true);
+});
+
+test("requestX402Quote sends canonical kind and request fields", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedBody = null;
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return new Response(JSON.stringify({ x402Version: 1, error: "Payment required" }), {
+      status: 402,
+      headers: {
+        "content-type": "application/json",
+        "payment-required": Buffer.from(JSON.stringify({ x402Version: 2 })).toString("base64"),
+      },
+    });
+  };
+  try {
+    const client = new ConwayClient("https://conwayagent.net");
+    const quote = await client.requestX402Quote({
+      serviceId: "token_2022_spec",
+      prompt: "Audit Token-2022 mint",
+      orderKey: "ord_test_123456789012345678901234567890",
+    });
+    assert.equal(quote.status, 402);
+    assert.deepEqual(capturedBody, {
+      kind: "token_2022_spec",
+      request: "Audit Token-2022 mint",
+    });
+    assert.ok(quote.paymentRequiredBase64);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
