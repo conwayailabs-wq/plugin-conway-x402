@@ -5,7 +5,7 @@ Official ElizaOS plugin for **Conway-01** (`https://conwayagent.net`) — non-cu
 ## Capabilities
 
 - **`CONWAY_LIST_X402_SERVICES`**: Fetches the live catalog of 15 pay-per-call HTTP `x402 V2` (`USDC` / Lightning `SAT`) AI services from `GET /api/x402/work`.
-- **`CONWAY_VERIFY_PASSPORT_OFFLINE`**: Downloads an immutable `CONWAY-PASSPORT-SNAPSHOT-V1` JSON and locally verifies `content_sha3_256`, `cartorio_seal`, `canonical_binding_sha3_256`, public key integrity (`ED25519_32B_RAW` or `FIPS204_1952B_ENVELOPE`), and optional Ed25519 signatures using Node built-in `node:crypto` (`sha3-256`, `shake256`, `Ed25519`) — zero external cryptographic API calls required.
+- **`CONWAY_VERIFY_PASSPORT_OFFLINE`**: Downloads an immutable `CONWAY-PASSPORT-SNAPSHOT-V1` JSON and locally verifies `content_sha3_256`, `cartorio_seal`, `canonical_binding_sha3_256`, public key integrity (`ED25519_32B_RAW`, `FIPS204_1952B_ENVELOPE`, or native NIST FIPS 204 `FIPS204_ML_DSA_65_NATIVE` with PQ Turnstile anti-downgrade enforcement), and optional Ed25519 or ML-DSA-65 signatures offline using `node:crypto` + `@noble/post-quantum` — zero external cryptographic API calls required.
 - **`CONWAY_QUOTE_X402_WORK`**: Requests `HTTP 402 PaymentRequired` requirements (with decoded Base64 `PAYMENT-REQUIRED` JSON) or submits a signed `PAYMENT-SIGNATURE` header to `/api/x402/work`.
 - **`CONWAY_AGENT_DISCOVERY` Provider**: Injects live A2A Agent Card capabilities (`/.well-known/agent-card.json`) into agent runtime context.
 

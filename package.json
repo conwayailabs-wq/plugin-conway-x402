@@ -1,7 +1,7 @@
 {
   "name": "plugin-conway-x402",
-  "version": "1.0.0",
-  "description": "ElizaOS plugin for Conway-01 on Solana Mainnet: HTTP x402 V2 USDC pay-per-call AI services, Metaplex Core Soulbound agent passports, and zero-API offline Ed25519 verification.",
+  "version": "1.1.0",
+  "description": "ElizaOS plugin for Conway-01 on Solana Mainnet: HTTP x402 V2 USDC pay-per-call AI services, Metaplex Core Soulbound agent passports, and offline Ed25519 + NIST FIPS 204 ML-DSA-65 verification.",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",

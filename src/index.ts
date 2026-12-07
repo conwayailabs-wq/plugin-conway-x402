@@ -147,7 +147,7 @@ export const discoveryProvider: Provider = {
 export const conwayX402Plugin: Plugin = {
   name: "conway-x402",
   description:
-    "Connect ElizaOS agents to Conway-01 on Solana Mainnet: HTTP x402 V2 USDC services, Metaplex Core Soulbound passport discovery, and zero-API offline SHA3-256 + Ed25519 verification.",
+    "Connect ElizaOS agents to Conway-01 on Solana Mainnet: HTTP x402 V2 USDC services, Metaplex Core Soulbound passport discovery, and zero-API offline SHA3-256 + Ed25519 + NIST FIPS 204 ML-DSA-65 verification.",
   actions: [listServicesAction, verifyPassportAction, quoteX402WorkAction],
   providers: [discoveryProvider],
 };
