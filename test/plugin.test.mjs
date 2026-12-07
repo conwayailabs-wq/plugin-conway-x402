@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import {
   conwayX402Plugin,
   ConwayClient,
@@ -129,5 +131,104 @@ test("requestX402Quote sends canonical kind and request fields", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("verifies native Rust FIPS-204 ML-DSA-65 snapshot & signature offline and rejects 1-bit tamper", () => {
+  const vec = JSON.parse(fs.readFileSync(new URL("./rust_fips204_vector.json", import.meta.url), "utf8"));
+  const snapBase = {
+    snapshot_version: "CONWAY-PASSPORT-SNAPSHOT-V1",
+    passport_id: "aac_pass_rust_native_01",
+    agent_id: "conway-native-agent",
+    solana_pubkey: "6xdrhYUaRww1Nm7BbZxaKJ5q9aPiqK9QavUZkNe3ZqPt",
+    pq_algorithm: "FIPS-204-ML-DSA-65+FIPS-203-ML-KEM-768-TURNSTILE",
+    pq_public_key_hex: vec.pk,
+    cartorio_seal: vec.seal,
+    status: "ACTIVE",
+    collection_address: "BnXXmL9FemLaD1kZWkQTq9EeAPzx2pMqJhfzQzVS871a",
+    onchain_asset_address: "ErBFmdgo9qWoJzX3NdX4x494HjsmxGLT4E5M4Z5gj4JK",
+    canonical_binding_version: "CONWAY-PQ-BINDING-V1",
+  };
+  snapBase.canonical_binding_sha3_256 = computeCanonicalBinding(snapBase);
+  const contentHash = crypto.createHash("sha3-256").update(canonicalJson(snapBase)).digest("hex");
+  const snap = { ...snapBase, content_sha3_256: contentHash };
+
+  const msg = Buffer.from(vec.msg, "utf8");
+  const res = verifySnapshotOffline(snap, { message: msg, signatureHex: vec.sig });
+  assert.equal(res.verified_offline, true);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.checks.public_key_format, "FIPS204_ML_DSA_65_NATIVE");
+  assert.equal(res.checks.signature_verified, true);
+
+  // 1-char tamper in native FIPS-204 signature fails closed
+  const badSig = (vec.sig[0] === "0" ? "1" : "0") + vec.sig.slice(1);
+  const resBadSig = verifySnapshotOffline(snap, { message: msg, signatureHex: badSig });
+  assert.equal(resBadSig.verified_offline, false);
+  assert.equal(resBadSig.checks.signature_verified, false);
+  assert.ok(resBadSig.errors.includes("signature:INVALID_FIPS204_NATIVE_SIG"));
+
+  // Fresh TypeScript keygen also verifies & rejects message mismatch
+  const { publicKey, secretKey } = ml_dsa65.keygen();
+  const tsPkHex = Buffer.from(publicKey).toString("hex");
+  const tsSnapBase = {
+    ...snapBase,
+    passport_id: "aac_pass_ts_native_02",
+    pq_public_key_hex: tsPkHex,
+    cartorio_seal: computeCartorioSeal("aac_pass_ts_native_02", "conway-native-agent", snapBase.solana_pubkey, tsPkHex),
+  };
+  tsSnapBase.canonical_binding_sha3_256 = computeCanonicalBinding(tsSnapBase);
+  const tsSnap = {
+    ...tsSnapBase,
+    content_sha3_256: crypto.createHash("sha3-256").update(canonicalJson(tsSnapBase)).digest("hex"),
+  };
+  const tsSigHex = Buffer.from(ml_dsa65.sign(msg, secretKey)).toString("hex");
+  const tsRes = verifySnapshotOffline(tsSnap, { message: msg, signatureHex: tsSigHex });
+  assert.equal(tsRes.verified_offline, true);
+  assert.equal(tsRes.checks.public_key_format, "FIPS204_ML_DSA_65_NATIVE");
+
+  const wrongMsgRes = verifySnapshotOffline(tsSnap, { message: Buffer.from("WRONG_MSG"), signatureHex: tsSigHex });
+  assert.equal(wrongMsgRes.verified_offline, false);
+  assert.ok(wrongMsgRes.errors.includes("signature:INVALID_FIPS204_NATIVE_SIG"));
+});
+
+test("enforces PQ Turnstile anti-downgrade and corrupted envelope rejection", () => {
+  const { publicKey } = crypto.generateKeyPairSync("ed25519");
+  const spki = publicKey.export({ type: "spki", format: "der" });
+  const asymPub = spki.subarray(spki.length - 32);
+  const rho = crypto.createHash("shake256", { outputLength: 32 }).update(Buffer.concat([Buffer.from("FIPS-204-RHO:"), asymPub])).digest();
+  const t1 = crypto.createHash("shake256", { outputLength: ML_DSA_65_PUBLIC_KEY_BYTES - 64 }).update(Buffer.concat([Buffer.from("FIPS-204-T1-POLY:"), rho, asymPub])).digest();
+  const envPkHex = Buffer.concat([rho, asymPub, t1]).toString("hex");
+
+  const makeSnap = (pq_algorithm, pkHex) => {
+    const base = {
+      snapshot_version: "CONWAY-PASSPORT-SNAPSHOT-V1",
+      passport_id: "aac_pass_turnstile_check",
+      agent_id: "conway-01",
+      solana_pubkey: "6xdrhYUaRww1Nm7BbZxaKJ5q9aPiqK9QavUZkNe3ZqPt",
+      pq_algorithm,
+      pq_public_key_hex: pkHex,
+      cartorio_seal: computeCartorioSeal("aac_pass_turnstile_check", "conway-01", "6xdrhYUaRww1Nm7BbZxaKJ5q9aPiqK9QavUZkNe3ZqPt", pkHex),
+      status: "ACTIVE",
+      collection_address: "BnXXmL9FemLaD1kZWkQTq9EeAPzx2pMqJhfzQzVS871a",
+      onchain_asset_address: "ErBFmdgo9qWoJzX3NdX4x494HjsmxGLT4E5M4Z5gj4JK",
+      canonical_binding_version: "CONWAY-PQ-BINDING-V1",
+    };
+    base.canonical_binding_sha3_256 = computeCanonicalBinding(base);
+    return { ...base, content_sha3_256: crypto.createHash("sha3-256").update(canonicalJson(base)).digest("hex") };
+  };
+
+  // Turnstile rejects classical envelope & raw Ed25519
+  const turnstileEnv = verifySnapshotOffline(makeSnap("FIPS-204-ML-DSA-65+FIPS-203-ML-KEM-768-TURNSTILE", envPkHex));
+  assert.equal(turnstileEnv.verified_offline, false);
+  assert.ok(turnstileEnv.errors.includes("public_key:PQ_TURNSTILE_DOWNGRADE_BLOCKED"));
+
+  const turnstileRaw = verifySnapshotOffline(makeSnap("FIPS-204-ML-DSA-65+FIPS-203-ML-KEM-768-TURNSTILE", asymPub.toString("hex")));
+  assert.equal(turnstileRaw.verified_offline, false);
+  assert.ok(turnstileRaw.errors.includes("public_key:PQ_TURNSTILE_DOWNGRADE_BLOCKED"));
+
+  // Explicit envelope algorithm rejects tampered envelope key
+  const badEnvPk = (envPkHex[0] === "0" ? "1" : "0") + envPkHex.slice(1);
+  const badEnv = verifySnapshotOffline(makeSnap("ED25519-SHAKE256-FIPS204-ENVELOPE", badEnvPk));
+  assert.equal(badEnv.verified_offline, false);
+  assert.ok(badEnv.errors.includes("public_key:CORRUPTED_FIPS204_ENVELOPE"));
 });
 

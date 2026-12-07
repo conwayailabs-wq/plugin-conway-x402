@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import type { OfflineVerificationResult, PassportSnapshot } from "./types.js";
 
 export const CANONICAL_BINDING_VERSION = "CONWAY-PQ-BINDING-V1";
@@ -90,34 +91,65 @@ export function computeCanonicalBinding(snapshot: PassportSnapshot): string {
   return sha3_256Hex(canonicalJson(canonicalObj));
 }
 
-function verifyPublicKey(pkHex: string): { ok: boolean; format: string; bytes: Buffer | null } {
+function isEnvelopeMldsa65Pubkey(pkBytes: Buffer): boolean {
+  if (pkBytes.length !== ML_DSA_65_PUBLIC_KEY_BYTES) return false;
+  const rho = pkBytes.subarray(0, 32);
+  const asymPub = pkBytes.subarray(32, 64);
+  const t1Poly = pkBytes.subarray(64);
+  const expectedRho = shake256(Buffer.concat([Buffer.from("FIPS-204-RHO:", "utf8"), asymPub]), 32);
+  const expectedT1 = shake256(
+    Buffer.concat([Buffer.from("FIPS-204-T1-POLY:", "utf8"), expectedRho, asymPub]),
+    ML_DSA_65_PUBLIC_KEY_BYTES - 64
+  );
+  if (!constantTimeBufferEqual(rho, expectedRho) || !constantTimeBufferEqual(t1Poly, expectedT1)) {
+    return false;
+  }
+  try {
+    ed25519KeyFromRaw(asymPub);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isEnvelopeAlgorithm(pqAlgorithm?: string): boolean {
+  return (pqAlgorithm || "").trim().toUpperCase().includes("ENVELOPE");
+}
+
+function isTurnstileAlgorithm(pqAlgorithm?: string): boolean {
+  const algo = (pqAlgorithm || "").trim().toUpperCase();
+  return Boolean(algo) && !algo.includes("ENVELOPE") && algo.includes("TURNSTILE") && (algo.includes("FIPS-204") || algo.includes("ML-DSA-65"));
+}
+
+function verifyPublicKey(pkHex: string, pqAlgorithm?: string): { ok: boolean; format: string; bytes: Buffer | null } {
   const cleaned = (pkHex || "").trim().toLowerCase();
   if (!/^[0-9a-f]+$/.test(cleaned) || cleaned.length % 2 !== 0) {
     return { ok: false, format: "INVALID_HEX", bytes: null };
   }
   const pkBytes = Buffer.from(cleaned, "hex");
+  const turnstile = isTurnstileAlgorithm(pqAlgorithm);
+  const envelopeOnly = isEnvelopeAlgorithm(pqAlgorithm);
 
   if (pkBytes.length === ML_DSA_65_PUBLIC_KEY_BYTES) {
-    const rho = pkBytes.subarray(0, 32);
-    const asymPub = pkBytes.subarray(32, 64);
-    const t1Poly = pkBytes.subarray(64);
-    const expectedRho = shake256(Buffer.concat([Buffer.from("FIPS-204-RHO:", "utf8"), asymPub]), 32);
-    const expectedT1 = shake256(
-      Buffer.concat([Buffer.from("FIPS-204-T1-POLY:", "utf8"), expectedRho, asymPub]),
-      ML_DSA_65_PUBLIC_KEY_BYTES - 64
-    );
-    if (!constantTimeBufferEqual(rho, expectedRho) || !constantTimeBufferEqual(t1Poly, expectedT1)) {
+    if (isEnvelopeMldsa65Pubkey(pkBytes)) {
+      if (turnstile) {
+        return { ok: false, format: "PQ_TURNSTILE_DOWNGRADE_BLOCKED", bytes: null };
+      }
+      return { ok: true, format: "FIPS204_1952B_ENVELOPE", bytes: pkBytes };
+    }
+    if (envelopeOnly) {
       return { ok: false, format: "CORRUPTED_FIPS204_ENVELOPE", bytes: null };
     }
-    try {
-      ed25519KeyFromRaw(asymPub);
-    } catch {
-      return { ok: false, format: "INVALID_ED25519_CORE_KEY", bytes: null };
+    if (pkBytes.length !== ml_dsa65.lengths.publicKey) {
+      return { ok: false, format: `UNSUPPORTED_MLDSA65_LEN_${pkBytes.length}`, bytes: null };
     }
-    return { ok: true, format: "FIPS204_1952B_ENVELOPE", bytes: pkBytes };
+    return { ok: true, format: "FIPS204_ML_DSA_65_NATIVE", bytes: pkBytes };
   }
 
   if (pkBytes.length === 32) {
+    if (turnstile) {
+      return { ok: false, format: "PQ_TURNSTILE_DOWNGRADE_BLOCKED", bytes: null };
+    }
     try {
       ed25519KeyFromRaw(pkBytes);
     } catch {
@@ -174,6 +206,18 @@ function verifySignatureOffline(
     return { ok, reason: ok ? "OK" : "CORRUPTED_FIPS204_SIG_ENVELOPE" };
   }
 
+  if (pkFormat === "FIPS204_ML_DSA_65_NATIVE") {
+    if (sigBytes.length !== ML_DSA_65_SIGNATURE_BYTES) {
+      return { ok: false, reason: `INVALID_SIG_LEN_${sigBytes.length}` };
+    }
+    try {
+      const ok = ml_dsa65.verify(sigBytes, message, pkBytes);
+      return { ok, reason: ok ? "OK" : "INVALID_FIPS204_NATIVE_SIG" };
+    } catch {
+      return { ok: false, reason: "INVALID_FIPS204_NATIVE_SIG" };
+    }
+  }
+
   if (pkFormat === "ED25519_32B_RAW") {
     if (sigBytes.length !== 64) {
       return { ok: false, reason: `INVALID_RAW_SIG_LEN_${sigBytes.length}` };
@@ -213,7 +257,8 @@ export function verifySnapshotOffline(
   if (!contentOk) errors.push("content_sha3_256_mismatch");
 
   const pkHex = String(snapshot.pq_public_key_hex ?? "").trim().toLowerCase();
-  const pkCheck = verifyPublicKey(pkHex);
+  const pqAlgorithm = String(snapshot.pq_algorithm ?? "").trim();
+  const pkCheck = verifyPublicKey(pkHex, pqAlgorithm);
   if (!pkCheck.ok) errors.push(`public_key:${pkCheck.format}`);
 
   const passportId = String(snapshot.passport_id ?? "").trim();
