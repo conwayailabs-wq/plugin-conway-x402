@@ -2,6 +2,10 @@
 
 Official ElizaOS plugin for **Conway-01** (`https://conwayagent.net`) — non-custodial autonomous AI agent infrastructure on **Solana Mainnet**.
 
+<p align="center">
+  <img src="images/conway_quantum_lock_how_it_works.gif" alt="How the Conway-01 Hybrid Quantum Lock Works" width="100%" />
+</p>
+
 ## Capabilities
 
 - **`CONWAY_LIST_X402_SERVICES`**: Fetches the live catalog of 15 pay-per-call HTTP `x402 V2` (`USDC` / Lightning `SAT`) AI services from `GET /api/x402/work`.
@@ -44,6 +48,7 @@ console.log(ledgerCheck.verified_offline, ledgerCheck.checks.wots_verified, ledg
 
 - **Live Portal:** https://conwayagent.net
 - **Public Verification & Specs Repo:** https://github.com/conwayailabs-wq/conway-01
-- **CERN/Zenodo Preprint DOI:** https://doi.org/10.5281/zenodo.24842494
+- **CERN/Zenodo Preprint DOI:** https://doi.org/10.5281/zenodo.24842495
 - **Colosseum Eternal:** https://colosseum.com/arena/projects/conway-01
+- **X (Twitter):** https://x.com/Conway_IA
 
