@@ -7,6 +7,13 @@ import {
   conwayX402Plugin,
   ConwayClient,
   verifySnapshotOffline,
+  verifyCartorioLedgerOffline,
+  verifyCartorioDualAnchorOffline,
+  verifyCartorioInclusionProof,
+  buildCartorioInclusionProof,
+  computeCartorioLeafHash,
+  computeCartorioMerkleRoot,
+  verifyWotsPlusSha3,
   computeCartorioSeal,
   computeCanonicalBinding,
   canonicalJson,
@@ -35,7 +42,7 @@ const GENESIS_SNAPSHOT = {
 test("plugin exports required ElizaOS structure", () => {
   assert.equal(conwayX402Plugin.name, "conway-x402");
   assert.ok(Array.isArray(conwayX402Plugin.actions));
-  assert.equal(conwayX402Plugin.actions.length, 3);
+  assert.equal(conwayX402Plugin.actions.length, 4);
   assert.ok(Array.isArray(conwayX402Plugin.providers));
   assert.equal(conwayX402Plugin.providers.length, 1);
 });
@@ -230,5 +237,121 @@ test("enforces PQ Turnstile anti-downgrade and corrupted envelope rejection", ()
   const badEnv = verifySnapshotOffline(makeSnap("ED25519-SHAKE256-FIPS204-ENVELOPE", badEnvPk));
   assert.equal(badEnv.verified_offline, false);
   assert.ok(badEnv.errors.includes("public_key:CORRUPTED_FIPS204_ENVELOPE"));
+});
+
+test("verifies cross-language Python Cartorio WOTS+ + ML-DSA-65 dual anchor & Merkle proof offline", () => {
+  const vec = JSON.parse(fs.readFileSync(new URL("./cartorio_dual_vector.json", import.meta.url), "utf8"));
+  const res = verifyCartorioLedgerOffline(vec, {
+    expectedMldsa65PkHex: vec.merkle_anchor.dual_anchor.mldsa65_pk_hex,
+  });
+  assert.equal(res.verified_offline, true);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.leaf_count, 3);
+  assert.equal(res.checks.merkle_root_match, true);
+  assert.equal(res.checks.dual_anchor_verified, true);
+  assert.equal(res.checks.wots_verified, true);
+  assert.equal(res.checks.mldsa65_verified, true);
+
+  // Inclusion proof parity between Python builder & TypeScript builder/verifier
+  const leaf1 = computeCartorioLeafHash(vec.records[1]);
+  assert.equal(leaf1, vec.leaf_idx1);
+  const tsProof1 = buildCartorioInclusionProof(vec.records, 1);
+  assert.deepEqual(tsProof1, vec.proof_idx1);
+  assert.equal(
+    verifyCartorioInclusionProof(leaf1, vec.proof_idx1, res.recomputed_merkle_root_sha3_256),
+    true
+  );
+  assert.equal(
+    verifyCartorioInclusionProof(leaf1, vec.proof_idx1, "0".repeat(64)),
+    false
+  );
+
+  // Reject 1-char tamper on WOTS+ signature even when ML-DSA-65 signature is intact
+  const anchor = vec.merkle_anchor.dual_anchor;
+  const badWots = (anchor.wots_sig_hex[0] === "0" ? "1" : "0") + anchor.wots_sig_hex.slice(1);
+  const tamperedWotsLedger = {
+    ...vec,
+    merkle_anchor: {
+      ...vec.merkle_anchor,
+      dual_anchor: { ...anchor, wots_sig_hex: badWots },
+    },
+  };
+  const badWotsRes = verifyCartorioLedgerOffline(tamperedWotsLedger);
+  assert.equal(badWotsRes.verified_offline, false);
+  assert.equal(badWotsRes.checks.wots_verified, false);
+  assert.equal(badWotsRes.checks.mldsa65_verified, true);
+  assert.ok(badWotsRes.errors.includes("dual_anchor:invalid_wots_signature"));
+
+  // Reject 1-char tamper on ML-DSA-65 signature even when WOTS+ is intact
+  const badDsa = (anchor.mldsa65_sig_hex[0] === "0" ? "1" : "0") + anchor.mldsa65_sig_hex.slice(1);
+  const tamperedDsaRes = verifyCartorioDualAnchorOffline(
+    { ...anchor, mldsa65_sig_hex: badDsa },
+    { expectedRootHex: res.recomputed_merkle_root_sha3_256 }
+  );
+  assert.equal(tamperedDsaRes.valid, false);
+  assert.equal(tamperedDsaRes.checks.wots_verified, true);
+  assert.equal(tamperedDsaRes.checks.mldsa65_verified, false);
+  assert.ok(tamperedDsaRes.errors.includes("invalid_mldsa65_signature"));
+
+  // Reject ledger record tamper & missing dual_anchor by default
+  const alteredRecords = vec.records.map((r, i) => (i === 0 ? { ...r, status: "REVOKED" } : r));
+  const alteredRes = verifyCartorioLedgerOffline({ ...vec, records: alteredRecords });
+  assert.equal(alteredRes.verified_offline, false);
+  assert.ok(alteredRes.errors.includes("merkle_root_mismatch"));
+
+  const missingDualRes = verifyCartorioLedgerOffline({
+    records: vec.records,
+    merkle_anchor: {
+      scheme: "CONWAY-CARTORIO-SHA3-256-MERKLE-V1",
+      leaf_count: vec.records.length,
+      merkle_root_sha3_256: computeCartorioMerkleRoot(vec.records),
+      dual_anchor_verified: true,
+    },
+  });
+  assert.equal(missingDualRes.verified_offline, false);
+  assert.ok(missingDualRes.errors.includes("missing_dual_anchor"));
+
+  // Direct verifyWotsPlusSha3 rejects tampered message
+  assert.equal(
+    verifyWotsPlusSha3(
+      anchor.wots_pk_root_hex,
+      anchor.wots_pub_seed_hex,
+      "CONWAY-CARTORIO-ANCHOR-V1:" + anchor.merkle_root_sha3_256,
+      anchor.wots_sig_hex
+    ),
+    true
+  );
+  assert.equal(
+    verifyWotsPlusSha3(
+      anchor.wots_pk_root_hex,
+      anchor.wots_pub_seed_hex,
+      "CONWAY-CARTORIO-ANCHOR-V1:" + "0".repeat(64),
+      anchor.wots_sig_hex
+    ),
+    false
+  );
+});
+
+test("CONWAY_VERIFY_CARTORIO_LEDGER_OFFLINE fetches and verifies ledger via ConwayClient", async () => {
+  const vec = JSON.parse(fs.readFileSync(new URL("./cartorio_dual_vector.json", import.meta.url), "utf8"));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    assert.ok(String(url).endsWith("/api/cartorio/ledger"));
+    return new Response(JSON.stringify(vec), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const action = conwayX402Plugin.actions.find((a) => a.name === "CONWAY_VERIFY_CARTORIO_LEDGER_OFFLINE");
+    assert.ok(action);
+    const out = await action.handler({}, { content: { text: "Verify ledger" } });
+    assert.ok(out && out.success);
+    assert.equal(out.data.verified_offline, true);
+    assert.equal(out.data.checks.wots_verified, true);
+    assert.equal(out.data.checks.mldsa65_verified, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 

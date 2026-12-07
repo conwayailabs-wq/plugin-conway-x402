@@ -112,3 +112,85 @@ export interface ConwayWorkService {
   sample_prompt?: string;
 }
 
+export interface CartorioLedgerEntry {
+  id: string;
+  agent?: string;
+  card_id?: string;
+  type?: string;
+  pq_algorithm?: string;
+  status: string;
+  timestamp?: string;
+  hash?: string;
+  cartorio_seal?: string;
+  seal_algorithm?: string;
+  legacy_recorded_algorithm?: string;
+  [key: string]: unknown;
+}
+
+export interface CartorioMerkleProofStep {
+  position: "left" | "right";
+  hash: string;
+}
+
+export interface CartorioDualAnchor {
+  scheme: string;
+  merkle_root_sha3_256: string;
+  wots_pk_root_hex: string;
+  wots_pub_seed_hex: string;
+  wots_sig_hex: string;
+  mldsa65_pk_hex: string;
+  mldsa65_sig_hex: string;
+}
+
+export interface CartorioMerkleAnchor {
+  scheme: string;
+  hash_assumptions_only?: boolean;
+  leaf_count: number;
+  merkle_root_sha3_256: string;
+  dual_anchor_verified?: boolean;
+  dual_anchor_issued_at?: number;
+  dual_anchor?: CartorioDualAnchor;
+}
+
+export interface CartorioLedgerResponse {
+  title?: string;
+  protocol?: string;
+  network?: string;
+  authority?: string;
+  source?: string;
+  total_records?: number;
+  merkle_anchor?: CartorioMerkleAnchor;
+  records: CartorioLedgerEntry[];
+}
+
+export interface CartorioDualAnchorVerificationResult {
+  valid: boolean;
+  scheme: string;
+  merkle_root_sha3_256: string;
+  checks: {
+    scheme_valid: boolean;
+    root_match: boolean;
+    pk_match: boolean;
+    wots_verified: boolean;
+    mldsa65_verified: boolean;
+  };
+  errors: string[];
+}
+
+export interface CartorioLedgerVerificationResult {
+  verified_offline: boolean;
+  leaf_count: number;
+  recomputed_merkle_root_sha3_256: string;
+  claimed_merkle_root_sha3_256: string;
+  dual_anchor_present: boolean;
+  checks: {
+    merkle_scheme_valid: boolean;
+    leaf_count_match: boolean;
+    merkle_root_match: boolean;
+    dual_anchor_verified: boolean;
+    wots_verified: boolean;
+    mldsa65_verified: boolean;
+  };
+  errors: string[];
+}
+

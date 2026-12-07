@@ -1,6 +1,6 @@
 import { ConwayClient, DEFAULT_CONWAY_BASE_URL } from "./client.js";
 import type { Action, ActionResult, IAgentRuntime, Memory, Plugin, Provider, State } from "./types.js";
-import { verifySnapshotOffline } from "./verifier.js";
+import { verifyCartorioLedgerOffline, verifySnapshotOffline } from "./verifier.js";
 
 export * from "./types.js";
 export * from "./verifier.js";
@@ -144,11 +144,45 @@ export const discoveryProvider: Provider = {
   },
 };
 
+export const verifyCartorioAction: Action = {
+  name: "CONWAY_VERIFY_CARTORIO_LEDGER_OFFLINE",
+  similes: ["VERIFY_CARTORIO_CHECKPOINT", "AUDIT_CONWAY_LEDGER_PQ"],
+  description:
+    "Fetch the Conway Cartorio public ledger and cryptographically verify its SHA3-256 Merkle root plus dual WOTS+-SHA3-256 and NIST FIPS 204 ML-DSA-65 anchor offline.",
+  validate: async () => true,
+  handler: async (runtime, _message, _state, options, callback): Promise<ActionResult> => {
+    try {
+      const client = getClient(runtime);
+      const ledger = await client.getCartorioLedger();
+      const expectedMldsa65PkHex =
+        typeof options?.expectedMldsa65PkHex === "string" ? options.expectedMldsa65PkHex : undefined;
+      const requireDualAnchor =
+        typeof options?.requireDualAnchor === "boolean" ? options.requireDualAnchor : true;
+      const result = verifyCartorioLedgerOffline(ledger, {
+        expectedMldsa65PkHex,
+        requireDualAnchor,
+      });
+      const text = `Conway Cartorio Ledger (${result.leaf_count} records): verified_offline=${result.verified_offline} (wots=${result.checks.wots_verified}, mldsa65=${result.checks.mldsa65_verified}, root=${result.recomputed_merkle_root_sha3_256.slice(0, 16)}..., errors=${result.errors.length ? result.errors.join(",") : "none"})`;
+      if (callback) await callback({ text, action: "CONWAY_VERIFY_CARTORIO_LEDGER_OFFLINE", data: result });
+      return { success: result.verified_offline, text, data: result };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { success: false, error: msg };
+    }
+  },
+  examples: [
+    [
+      { name: "user", content: { text: "Verify the Conway-01 Cartorio ledger and WOTS+/ML-DSA-65 checkpoint offline" } },
+      { name: "agent", content: { text: "Verifying SHA3-256 Merkle root and dual PQ signatures...", action: "CONWAY_VERIFY_CARTORIO_LEDGER_OFFLINE" } },
+    ],
+  ],
+};
+
 export const conwayX402Plugin: Plugin = {
   name: "conway-x402",
   description:
-    "Connect ElizaOS agents to Conway-01 on Solana Mainnet: HTTP x402 V2 USDC services, Metaplex Core Soulbound passport discovery, and zero-API offline SHA3-256 + Ed25519 + NIST FIPS 204 ML-DSA-65 verification.",
-  actions: [listServicesAction, verifyPassportAction, quoteX402WorkAction],
+    "Connect ElizaOS agents to Conway-01 on Solana Mainnet: HTTP x402 V2 USDC services, Metaplex Core Soulbound passport discovery, and zero-API offline SHA3-256 + WOTS+ + Ed25519 + NIST FIPS 204 ML-DSA-65 verification.",
+  actions: [listServicesAction, verifyPassportAction, verifyCartorioAction, quoteX402WorkAction],
   providers: [discoveryProvider],
 };
 

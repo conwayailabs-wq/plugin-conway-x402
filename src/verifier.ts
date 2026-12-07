@@ -1,10 +1,32 @@
 import crypto from "node:crypto";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
-import type { OfflineVerificationResult, PassportSnapshot } from "./types.js";
+import type {
+  CartorioDualAnchor,
+  CartorioDualAnchorVerificationResult,
+  CartorioLedgerEntry,
+  CartorioLedgerResponse,
+  CartorioLedgerVerificationResult,
+  CartorioMerkleProofStep,
+  OfflineVerificationResult,
+  PassportSnapshot,
+} from "./types.js";
 
 export const CANONICAL_BINDING_VERSION = "CONWAY-PQ-BINDING-V1";
 export const ML_DSA_65_PUBLIC_KEY_BYTES = 1952;
 export const ML_DSA_65_SIGNATURE_BYTES = 3309;
+export const CARTORIO_MERKLE_SCHEME = "CONWAY-CARTORIO-SHA3-256-MERKLE-V1";
+export const CARTORIO_DUAL_ANCHOR_SCHEME = "CONWAY-WOTSPLUS-SHA3-256+FIPS204-MLDSA65-V1";
+
+const WOTS_W = 16;
+const WOTS_LEN1 = 64;
+const WOTS_LEN2 = 3;
+const WOTS_CHAINS = WOTS_LEN1 + WOTS_LEN2;
+const WOTS_HASH_BYTES = 32;
+const WOTS_STEP_PREFIX = Buffer.from("CONWAY-WOTS-STEP-V1:", "utf8");
+const WOTS_MSG_PREFIX = Buffer.from("CONWAY-WOTS-MSG-V1:", "utf8");
+const WOTS_PK_PREFIX = Buffer.from("CONWAY-WOTS-PK-V1:", "utf8");
+const CARTORIO_NODE_PREFIX = Buffer.from("CONWAY-CARTORIO-NODE-V1:", "utf8");
+const CARTORIO_EMPTY_TREE = Buffer.from("CONWAY-CARTORIO-EMPTY-TREE-V1", "utf8");
 
 // ASN.1 SPKI prefix for 32-byte raw Ed25519 public key (RFC 8410)
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -43,8 +65,24 @@ export function canonicalJson(value: unknown): string {
   return "null";
 }
 
+function sha3_256(input: Buffer | string): Buffer {
+  return crypto.createHash("sha3-256").update(input).digest();
+}
+
 function sha3_256Hex(input: Buffer | string): string {
-  return crypto.createHash("sha3-256").update(input).digest("hex");
+  return sha3_256(input).toString("hex");
+}
+
+function parseHexBytes(hexStr: string | undefined, expectedBytes?: number): Buffer | null {
+  const cleaned = String(hexStr ?? "").trim().toLowerCase();
+  if (!cleaned || cleaned.length % 2 !== 0 || !/^[0-9a-f]+$/.test(cleaned)) {
+    return null;
+  }
+  const buf = Buffer.from(cleaned, "hex");
+  if (expectedBytes !== undefined && buf.length !== expectedBytes) {
+    return null;
+  }
+  return buf;
 }
 
 function shake256(input: Buffer, outputLength: number): Buffer {
@@ -313,6 +351,273 @@ export function verifySnapshotOffline(
     recomputed_cartorio_seal: recomputedSeal,
     recomputed_canonical_binding_sha3_256: recomputedBinding,
     checks,
+    errors,
+  };
+}
+
+function wotsChainStep(value: Buffer, start: number, steps: number, pubSeed: Buffer, chainIdx: number): Buffer {
+  if (start < 0 || steps < 0 || start + steps > WOTS_W - 1) {
+    throw new Error("Invalid WOTS+ chain bounds");
+  }
+  let cur = value;
+  const idxBuf = Buffer.allocUnsafe(2);
+  idxBuf.writeUInt16BE(chainIdx, 0);
+  for (let step = start; step < start + steps; step++) {
+    cur = sha3_256(Buffer.concat([WOTS_STEP_PREFIX, pubSeed, idxBuf, Buffer.from([step]), cur]));
+  }
+  return cur;
+}
+
+function wotsBaseW16WithChecksum(digest32: Buffer): number[] {
+  const nibbles: number[] = [];
+  for (const b of digest32) {
+    nibbles.push((b >> 4) & 0x0f);
+    nibbles.push(b & 0x0f);
+  }
+  let csum = 0;
+  for (const x of nibbles) {
+    csum += (WOTS_W - 1) - x;
+  }
+  return [...nibbles, (csum >> 8) & 0x0f, (csum >> 4) & 0x0f, csum & 0x0f];
+}
+
+export function verifyWotsPlusSha3(
+  pkRootHex: string,
+  pubSeedHex: string,
+  message: Buffer | string,
+  signatureHex: string
+): boolean {
+  const expectedRoot = parseHexBytes(pkRootHex, WOTS_HASH_BYTES);
+  const pubSeed = parseHexBytes(pubSeedHex, WOTS_HASH_BYTES);
+  const sigBytes = parseHexBytes(signatureHex, WOTS_CHAINS * WOTS_HASH_BYTES);
+  if (!expectedRoot || !pubSeed || !sigBytes) {
+    return false;
+  }
+  const msgBuf = typeof message === "string" ? Buffer.from(message, "utf8") : message;
+  const digest = sha3_256(Buffer.concat([WOTS_MSG_PREFIX, msgBuf]));
+  const digits = wotsBaseW16WithChecksum(digest);
+
+  const pkParts: Buffer[] = [];
+  for (let i = 0; i < digits.length; i++) {
+    const val = digits[i];
+    const chunk = sigBytes.subarray(i * WOTS_HASH_BYTES, (i + 1) * WOTS_HASH_BYTES);
+    pkParts.push(wotsChainStep(chunk, val, (WOTS_W - 1) - val, pubSeed, i));
+  }
+  const computedRoot = sha3_256(Buffer.concat([WOTS_PK_PREFIX, pubSeed, ...pkParts]));
+  return constantTimeBufferEqual(computedRoot, expectedRoot);
+}
+
+export function computeCartorioLeafHash(entry: CartorioLedgerEntry): string {
+  const pid = String(entry.id ?? "").trim();
+  const seal = String(entry.hash ?? entry.cartorio_seal ?? "").trim().toLowerCase();
+  const status = String(entry.status ?? "").trim().toUpperCase();
+  return sha3_256Hex(Buffer.from(`CONWAY-CARTORIO-LEAF-V1:${pid}:${seal}:${status}`, "utf8"));
+}
+
+function buildCartorioMerkleLevels(entries: readonly CartorioLedgerEntry[]): Buffer[][] {
+  if (!entries.length) {
+    return [[sha3_256(CARTORIO_EMPTY_TREE)]];
+  }
+  const leaves: Buffer[] = entries.map((entry) => Buffer.from(computeCartorioLeafHash(entry), "hex"));
+  const levels: Buffer[][] = [leaves];
+  let cur: Buffer[] = leaves;
+  while (cur.length > 1) {
+    const padded = [...cur];
+    if (padded.length % 2 === 1) {
+      padded.push(padded[padded.length - 1]);
+    }
+    const next: Buffer[] = [];
+    for (let i = 0; i < padded.length; i += 2) {
+      next.push(sha3_256(Buffer.concat([CARTORIO_NODE_PREFIX, padded[i], padded[i + 1]])));
+    }
+    levels.push(next);
+    cur = next;
+  }
+  return levels;
+}
+
+export function computeCartorioMerkleRoot(entries: readonly CartorioLedgerEntry[]): string {
+  const levels = buildCartorioMerkleLevels(entries);
+  return levels[levels.length - 1][0].toString("hex");
+}
+
+export function buildCartorioInclusionProof(
+  entries: readonly CartorioLedgerEntry[],
+  index: number
+): CartorioMerkleProofStep[] {
+  if (!entries.length || index < 0 || index >= entries.length) {
+    throw new RangeError("Cartorio entry index out of range");
+  }
+  const levels = buildCartorioMerkleLevels(entries);
+  const proof: CartorioMerkleProofStep[] = [];
+  let idx = index;
+  for (let lvl = 0; lvl < levels.length - 1; lvl++) {
+    const work = [...levels[lvl]];
+    if (work.length % 2 === 1) {
+      work.push(work[work.length - 1]);
+    }
+    if (idx % 2 === 0) {
+      proof.push({ position: "right", hash: work[idx + 1].toString("hex") });
+    } else {
+      proof.push({ position: "left", hash: work[idx - 1].toString("hex") });
+    }
+    idx = Math.floor(idx / 2);
+  }
+  return proof;
+}
+
+export function verifyCartorioInclusionProof(
+  leafHashHex: string,
+  proof: readonly CartorioMerkleProofStep[],
+  merkleRootHex: string
+): boolean {
+  let cur = parseHexBytes(leafHashHex, 32);
+  const expected = parseHexBytes(merkleRootHex, 32);
+  if (!cur || !expected) {
+    return false;
+  }
+  for (const step of proof) {
+    const pos = String(step.position ?? "").trim().toLowerCase();
+    const sib = parseHexBytes(step.hash, 32);
+    if (!sib || (pos !== "left" && pos !== "right")) {
+      return false;
+    }
+    cur =
+      pos === "right"
+        ? sha3_256(Buffer.concat([CARTORIO_NODE_PREFIX, cur, sib]))
+        : sha3_256(Buffer.concat([CARTORIO_NODE_PREFIX, sib, cur]));
+  }
+  return constantTimeBufferEqual(cur, expected);
+}
+
+export function verifyCartorioDualAnchorOffline(
+  anchor: CartorioDualAnchor,
+  opts: {
+    expectedRootHex?: string;
+    expectedMldsa65PkHex?: string;
+  } = {}
+): CartorioDualAnchorVerificationResult {
+  const errors: string[] = [];
+  const scheme = String(anchor.scheme ?? "").trim();
+  const schemeValid = scheme === CARTORIO_DUAL_ANCHOR_SCHEME;
+  if (!schemeValid) errors.push("unsupported_anchor_scheme");
+
+  const rootBytes = parseHexBytes(anchor.merkle_root_sha3_256, 32);
+  const cleanRoot = rootBytes ? rootBytes.toString("hex") : "";
+  let rootMatch = Boolean(rootBytes);
+  if (!rootBytes) {
+    errors.push("invalid_merkle_root");
+  } else if (opts.expectedRootHex !== undefined) {
+    rootMatch = constantTimeHexEqual(cleanRoot, opts.expectedRootHex.trim());
+    if (!rootMatch) errors.push("anchor_merkle_root_mismatch");
+  }
+
+  let pkMatch = true;
+  if (opts.expectedMldsa65PkHex !== undefined) {
+    pkMatch = constantTimeHexEqual(
+      String(anchor.mldsa65_pk_hex ?? "").trim(),
+      opts.expectedMldsa65PkHex.trim()
+    );
+    if (!pkMatch) errors.push("unexpected_mldsa65_public_key");
+  }
+
+  const msg = Buffer.from(`CONWAY-CARTORIO-ANCHOR-V1:${cleanRoot}`, "utf8");
+  const wotsVerified =
+    Boolean(rootBytes) &&
+    verifyWotsPlusSha3(
+      anchor.wots_pk_root_hex,
+      anchor.wots_pub_seed_hex,
+      msg,
+      anchor.wots_sig_hex
+    );
+  if (!wotsVerified) errors.push("invalid_wots_signature");
+
+  const pkBytes = parseHexBytes(anchor.mldsa65_pk_hex, ML_DSA_65_PUBLIC_KEY_BYTES);
+  const sigBytes = parseHexBytes(anchor.mldsa65_sig_hex, ML_DSA_65_SIGNATURE_BYTES);
+  let mldsa65Verified = false;
+  if (!pkBytes || !sigBytes) {
+    errors.push(!pkBytes ? "invalid_mldsa65_public_key" : "invalid_mldsa65_signature_len");
+  } else {
+    try {
+      mldsa65Verified = Boolean(rootBytes) && ml_dsa65.verify(sigBytes, msg, pkBytes);
+    } catch {
+      mldsa65Verified = false;
+    }
+    if (!mldsa65Verified) errors.push("invalid_mldsa65_signature");
+  }
+
+  return {
+    valid: errors.length === 0,
+    scheme,
+    merkle_root_sha3_256: cleanRoot,
+    checks: {
+      scheme_valid: schemeValid,
+      root_match: rootMatch,
+      pk_match: pkMatch,
+      wots_verified: wotsVerified,
+      mldsa65_verified: mldsa65Verified,
+    },
+    errors,
+  };
+}
+
+export function verifyCartorioLedgerOffline(
+  ledger: CartorioLedgerResponse,
+  opts: {
+    requireDualAnchor?: boolean;
+    expectedMldsa65PkHex?: string;
+  } = {}
+): CartorioLedgerVerificationResult {
+  const errors: string[] = [];
+  const records = Array.isArray(ledger.records) ? ledger.records : [];
+  const recomputedRoot = computeCartorioMerkleRoot(records);
+  const anchorMeta = ledger.merkle_anchor;
+  const claimedRoot = String(anchorMeta?.merkle_root_sha3_256 ?? "").trim().toLowerCase();
+
+  const merkleSchemeValid = anchorMeta?.scheme === CARTORIO_MERKLE_SCHEME;
+  if (!merkleSchemeValid) errors.push("invalid_merkle_anchor_scheme");
+
+  const leafCountMatch = Boolean(anchorMeta) && Number(anchorMeta?.leaf_count) === records.length;
+  if (!leafCountMatch) errors.push("leaf_count_mismatch");
+
+  const merkleRootMatch = Boolean(claimedRoot) && constantTimeHexEqual(recomputedRoot, claimedRoot);
+  if (!merkleRootMatch) errors.push("merkle_root_mismatch");
+
+  const dualAnchor = anchorMeta?.dual_anchor;
+  const dualAnchorPresent = Boolean(dualAnchor);
+  let dualAnchorVerified = false;
+  let wotsVerified = false;
+  let mldsa65Verified = false;
+
+  if (dualAnchor) {
+    const dualRes = verifyCartorioDualAnchorOffline(dualAnchor, {
+      expectedRootHex: recomputedRoot,
+      expectedMldsa65PkHex: opts.expectedMldsa65PkHex,
+    });
+    dualAnchorVerified = dualRes.valid;
+    wotsVerified = dualRes.checks.wots_verified;
+    mldsa65Verified = dualRes.checks.mldsa65_verified;
+    for (const err of dualRes.errors) {
+      errors.push(`dual_anchor:${err}`);
+    }
+  } else if (opts.requireDualAnchor !== false) {
+    errors.push("missing_dual_anchor");
+  }
+
+  return {
+    verified_offline: errors.length === 0,
+    leaf_count: records.length,
+    recomputed_merkle_root_sha3_256: recomputedRoot,
+    claimed_merkle_root_sha3_256: claimedRoot,
+    dual_anchor_present: dualAnchorPresent,
+    checks: {
+      merkle_scheme_valid: merkleSchemeValid,
+      leaf_count_match: leafCountMatch,
+      merkle_root_match: merkleRootMatch,
+      dual_anchor_verified: dualAnchorVerified,
+      wots_verified: wotsVerified,
+      mldsa65_verified: mldsa65Verified,
+    },
     errors,
   };
 }

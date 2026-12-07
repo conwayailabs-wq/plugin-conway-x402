@@ -1,4 +1,8 @@
-import type { ConwayWorkService, PassportSnapshot } from "./types.js";
+import type {
+  CartorioLedgerResponse,
+  ConwayWorkService,
+  PassportSnapshot,
+} from "./types.js";
 
 export const DEFAULT_CONWAY_BASE_URL = "https://conwayagent.net";
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{3,128}$/;
@@ -30,7 +34,7 @@ export class ConwayClient {
         signal: controller.signal,
         headers: {
           Accept: "application/json",
-          "User-Agent": "elizaos-plugin-conway-x402/1.0.0",
+          "User-Agent": "elizaos-plugin-conway-x402/1.2.0",
           ...(init.headers || {}),
         },
       });
@@ -73,6 +77,12 @@ export class ConwayClient {
       `/api/metaplex/passport/${encodeURIComponent(id)}/snapshot.json`
     );
     if (status !== 200) throw new Error(`Passport snapshot returned HTTP ${status}`);
+    return data;
+  }
+
+  async getCartorioLedger(): Promise<CartorioLedgerResponse> {
+    const { status, data } = await this.fetchJson<CartorioLedgerResponse>("/api/cartorio/ledger");
+    if (status !== 200) throw new Error(`Cartorio ledger returned HTTP ${status}`);
     return data;
   }
 
