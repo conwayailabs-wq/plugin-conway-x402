@@ -49,7 +49,7 @@ console.log(ledgerCheck.verified_offline, ledgerCheck.checks.wots_verified, ledg
 - **Verified Facts (Single Source of Truth):** https://conwayagent.net/facts (`GET /api/facts`)
 - **Live Portal:** https://conwayagent.net
 - **Public Verification & Specs Repo:** https://github.com/conwayailabs-wq/conway-01
-- **Zenodo Open-Access Preprint DOI (Concept DOI — not peer review or CERN endorsement):** https://doi.org/10.5281/zenodo.24842494
+- **Zenodo Open-Access Preprint DOI (Concept DOI — repository archive only, not peer-reviewed):** https://doi.org/10.5281/zenodo.24842494
 - **Colosseum Eternal:** https://colosseum.com/arena/projects/conway-01
 - **X (Twitter):** https://x.com/Conway_IA
 
