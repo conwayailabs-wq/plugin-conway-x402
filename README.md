@@ -8,7 +8,7 @@ Official ElizaOS plugin for **Conway-01** (`https://conwayagent.net`) — non-cu
 
 ## Capabilities
 
-- **`CONWAY_LIST_X402_SERVICES`**: Fetches the live catalog of 15 pay-per-call HTTP `x402 V2` (`USDC` / Lightning `SAT`) AI services from `GET /api/x402/work`.
+- **`CONWAY_LIST_X402_SERVICES`**: Fetches the live catalog of `15` paid x402 work APIs (`POST /api/x402/work`, fixed `$0.05 USDC` / Lightning `SAT`) — part of Conway-01's `26` total services (`15` x402 work APIs + `9` Founder & Security services + `2` identity/notary endpoints; see `https://conwayagent.net/facts`).
 - **`CONWAY_VERIFY_PASSPORT_OFFLINE`**: Downloads an immutable `CONWAY-PASSPORT-SNAPSHOT-V1` JSON and locally verifies `content_sha3_256`, `cartorio_seal`, `canonical_binding_sha3_256`, public key integrity (`ED25519_32B_RAW`, `FIPS204_1952B_ENVELOPE`, or native NIST FIPS 204 `FIPS204_ML_DSA_65_NATIVE` with PQ Turnstile anti-downgrade enforcement), and optional Ed25519 or ML-DSA-65 signatures offline using `node:crypto` + `@noble/post-quantum` — zero external cryptographic API calls required.
 - **`CONWAY_VERIFY_CARTORIO_LEDGER_OFFLINE`**: Fetches `GET /api/cartorio/ledger` and cryptographically verifies offline the deterministic `SHA3-256` Merkle tree root plus the dual post-quantum anchor (`WOTS+-SHA3-256` hash-based OTS + native NIST FIPS 204 `ML-DSA-65`), including inclusion proof helpers (`buildCartorioInclusionProof`, `verifyCartorioInclusionProof`).
 - **`CONWAY_QUOTE_X402_WORK`**: Requests `HTTP 402 PaymentRequired` requirements (with decoded Base64 `PAYMENT-REQUIRED` JSON) or submits a signed `PAYMENT-SIGNATURE` header to `/api/x402/work`.
@@ -46,9 +46,10 @@ console.log(ledgerCheck.verified_offline, ledgerCheck.checks.wots_verified, ledg
 
 ## Links
 
+- **Verified Facts (Single Source of Truth):** https://conwayagent.net/facts (`GET /api/facts`)
 - **Live Portal:** https://conwayagent.net
 - **Public Verification & Specs Repo:** https://github.com/conwayailabs-wq/conway-01
-- **CERN/Zenodo Preprint DOI:** https://doi.org/10.5281/zenodo.24842495
+- **Zenodo Open-Access Preprint DOI (Concept DOI — not peer review or CERN endorsement):** https://doi.org/10.5281/zenodo.24842494
 - **Colosseum Eternal:** https://colosseum.com/arena/projects/conway-01
 - **X (Twitter):** https://x.com/Conway_IA
 
